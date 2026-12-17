@@ -113,7 +113,40 @@
   //   info   — harmless technical data (e.g. colour profile)
 
   function newReport(format) {
-    return { format: format, items: [], gps: null, limited: false };
+    return {
+      format: format, items: [], gps: null, limited: false,
+      // Raw material for Inspect mode (inspect.js)
+      raw: {
+        tiff: [], xmp: [], iptc: [], text: [], structure: [],
+        width: 0, height: 0, quant: null, c2pa: null, trailing: null, modified: null
+      }
+    };
+  }
+
+  function addStructure(r, name, size) {
+    var last = r.raw.structure[r.raw.structure.length - 1];
+    if (last && last.name === name) { last.size += size; last.count++; return; }
+    r.raw.structure.push({ name: name, size: size, count: 1 });
+  }
+
+  /** Readable ASCII runs inside a binary block (used for C2PA manifests). */
+  function printableStrings(b, start, end, max) {
+    var out = [], cur = '', total = 0;
+    for (var i = start; i < end && total < max; i++) {
+      var c = b[i];
+      if (c >= 32 && c < 127) { cur += String.fromCharCode(c); continue; }
+      if (cur.length >= 4) { out.push(cur); total += cur.length; }
+      cur = '';
+    }
+    if (cur.length >= 4) out.push(cur);
+    return out.join('\n');
+  }
+
+  function addC2pa(r, b, start, end) {
+    if (!r.raw.c2pa) r.raw.c2pa = { size: 0, text: '' };
+    r.raw.c2pa.size += end - start;
+    if (r.raw.c2pa.text.length < 262144) r.raw.c2pa.text += printableStrings(b, start, end, 131072) + '\n';
+    add(r, 'warn', 'Content Credentials', 'signed record of how the image was made or edited (C2PA)', { onlyIfNew: true });
   }
 
   function add(r, severity, label, value, extra) {
@@ -198,6 +231,15 @@
             out.push(d ? n / d : 0);
           }
           return out;
+        case 11: case 12: { // FLOAT / DOUBLE
+          if (count > 64) return null;
+          var dv = new DataView(b.buffer, b.byteOffset + start, len);
+          out = [];
+          for (i = 0; i < count; i++) {
+            out.push(type === 11 ? dv.getFloat32(off + i * 4, le) : dv.getFloat64(off + i * 8, le));
+          }
+          return out;
+        }
         default:
           return null;
       }
@@ -292,6 +334,7 @@
 
   function reportTiff(r, t) {
     if (!t) return;
+    r.raw.tiff.push(t);
     var ifd0 = t.ifd0, exif = t.exif, gps = t.gps, ifd1 = t.ifd1;
     var used = {};
     function s(tags, tag) { used[tag] = true; return tagString(tags, tag); }
@@ -418,6 +461,7 @@
   ];
 
   function reportXmp(r, xml, size) {
+    r.raw.xmp.push(xml);
     add(r, 'warn', 'XMP metadata', formatBytes(size) + ' block');
     if (!r.gps) {
       var lat = parseXmpCoord(xmpValue(xml, 'exif:GPSLatitude'));
@@ -455,7 +499,12 @@
     while (i + 5 <= end && b[i] === 0x1C) {
       var rec = b[i + 1], ds = b[i + 2], len = u16be(b, i + 3), p = i + 5;
       if (len & 0x8000) break; // extended length: rare, stop here
-      if (rec === 2 && IPTC_FIELDS[ds]) add(r, IPTC_FIELDS[ds][0], IPTC_FIELDS[ds][1], utf8(b, p, Math.min(p + len, end)));
+      if (rec === 2) {
+        var text = utf8(b, p, Math.min(p + len, end));
+        if (ds !== 0) r.raw.iptc.push({ ds: ds, value: text });
+        if (IPTC_FIELDS[ds]) add(r, IPTC_FIELDS[ds][0], IPTC_FIELDS[ds][1], text);
+        if (ds === 40 && /^FBMD/.test(text)) add(r, 'warn', 'Facebook tracking code', 'added when the photo was downloaded from Facebook');
+      }
       i = p + len;
     }
   }
@@ -489,6 +538,7 @@
     if (indexOf(b, 'ftyp', from) >= 0) kind = 'a video clip (motion / live photo)';
     else if (b[from] === 0xFF && b[from + 1] === 0xD8) kind = 'extra images (e.g. a depth map or preview)';
     else kind = 'unknown extra data';
+    r.raw.trailing = { size: b.length - from, kind: kind };
     add(r, 'warn', 'Hidden data after the image', formatBytes(b.length - from) + ' — ' + kind);
   }
 
@@ -521,6 +571,24 @@
       var len = u16be(b, i + 2);
       var s = i + 4, e = i + 2 + len;
       if (len < 2 || e > b.length) break;
+      if (marker !== 0xDA) addStructure(r, jpegSegmentName(marker, b, s, e), len + 2);
+
+      if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+        if (!r.raw.width && e - s >= 5) { r.raw.height = u16be(b, s + 1); r.raw.width = u16be(b, s + 3); }
+      } else if (marker === 0xDB) {
+        for (var q = s; q < e;) {
+          var wide = b[q] >> 4, tq = b[q] & 15, n = wide ? 128 : 64, sum = 0;
+          if (q + 1 + n > e) break;
+          for (var k = 0; k < 64; k++) sum += wide ? u16be(b, q + 1 + k * 2) : b[q + 1 + k];
+          if (!r.raw.quant) r.raw.quant = {};
+          r.raw.quant[tq] = sum;
+          q += 1 + n;
+        }
+      } else if (marker === 0xEB && matchAt(b, s, 'JP') && indexOf(b, 'c2pa', s, e) >= 0) {
+        addC2pa(r, b, s, e);
+        i = e;
+        continue;
+      }
 
       if (marker === 0xE0) {
         if (matchAt(b, s, 'JFIF\0') && e - s >= 14 && (b[s + 12] || b[s + 13])) {
@@ -547,13 +615,30 @@
         if (name === 'Ducky') add(r, 'info', 'Export settings', 'Photoshop "Save for Web" block');
         else add(r, 'warn', 'Other embedded data', formatBytes(e - s) + ' block (APP' + (marker - 0xE0) + (name ? ' “' + name + '”' : '') + ')');
       } else if (marker === 0xFE) {
+        r.raw.text.push({ key: 'JPEG comment', value: utf8(b, s, e) });
         add(r, 'warn', 'Comment', utf8(b, s, e));
       }
 
       i = e;
-      if (marker === 0xDA) i = skipScan(b, i);
+      if (marker === 0xDA) {
+        var scanEnd = skipScan(b, i);
+        addStructure(r, 'Image data', scanEnd - i + len + 2);
+        i = scanEnd;
+      }
     }
     if (iccBytes) add(r, 'info', 'Colour profile', 'ICC profile, ' + formatBytes(iccBytes));
+  }
+
+  var JPEG_NAMES = { 0xDB: 'Quantisation tables', 0xC4: 'Huffman tables', 0xDD: 'Restart interval', 0xFE: 'Comment' };
+
+  function jpegSegmentName(marker, b, s, e) {
+    if (marker >= 0xE0 && marker <= 0xEF) {
+      var id = latin1(b, s, Math.min(e, s + 40)).split('\0')[0].replace(/[^\x20-\x7E]/g, '').slice(0, 30);
+      return 'APP' + (marker - 0xE0) + (id ? ' (' + id + ')' : '');
+    }
+    if (JPEG_NAMES[marker]) return JPEG_NAMES[marker];
+    if (marker >= 0xC0 && marker <= 0xCF) return 'Frame header (SOF' + (marker - 0xC0) + ')';
+    return 'Marker 0x' + marker.toString(16).toUpperCase();
   }
 
   function sanitizeJpeg(b) {
@@ -612,6 +697,7 @@
 
   function pngText(r, key, val) {
     if (key === 'XML:com.adobe.xmp') { reportXmp(r, val, val.length); return; }
+    r.raw.text.push({ key: key, value: val });
     var raw = /^Raw profile type (exif|APP1|xmp|iptc|8bim)$/i.exec(key);
     if (raw) {
       // ImageMagick stores whole metadata blocks as hex text.
@@ -634,12 +720,19 @@
     while (i + 12 <= b.length) {
       var len = u32be(b, i), type = latin1(b, i + 4, i + 8), d = i + 8, e = d + len;
       if (e + 4 > b.length) break;
+      addStructure(r, type, len + 12);
       var z;
-      if (type === 'tEXt') {
+      if (type === 'IHDR' && len >= 8) {
+        r.raw.width = u32be(b, d);
+        r.raw.height = u32be(b, d + 4);
+      } else if (type === 'caBX') {
+        addC2pa(r, b, d, e);
+      } else if (type === 'tEXt') {
         z = indexOfByte(b, 0, d, e);
         pngText(r, latin1(b, d, z < 0 ? e : z), z < 0 ? '' : latin1(b, z + 1, e));
       } else if (type === 'zTXt') {
         z = indexOfByte(b, 0, d, e);
+        r.raw.text.push({ key: latin1(b, d, z < 0 ? e : z), value: '(compressed text)' });
         add(r, 'warn', 'Compressed text', '“' + latin1(b, d, z < 0 ? e : z) + '”');
       } else if (type === 'iTXt') {
         z = indexOfByte(b, 0, d, e);
@@ -654,8 +747,9 @@
         reportTiff(r, parseTiff(b, off, e));
       } else if (type === 'tIME' && len === 7) {
         var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
-        add(r, 'warn', 'Last modified', u16be(b, d) + '-' + p2(b[d + 2]) + '-' + p2(b[d + 3]) + ' ' +
-          p2(b[d + 4]) + ':' + p2(b[d + 5]) + ':' + p2(b[d + 6]) + ' UTC');
+        r.raw.modified = u16be(b, d) + '-' + p2(b[d + 2]) + '-' + p2(b[d + 3]) + 'T' +
+          p2(b[d + 4]) + ':' + p2(b[d + 5]) + ':' + p2(b[d + 6]) + 'Z';
+        add(r, 'warn', 'Last modified', r.raw.modified.replace('T', ' ').replace('Z', ' UTC'));
       } else if (type === 'iCCP') {
         add(r, 'info', 'Colour profile', 'ICC profile');
       } else if (type === 'IEND') {
@@ -666,7 +760,7 @@
     }
   }
 
-  var DROP_PNG = { tEXt: 1, zTXt: 1, iTXt: 1, eXIf: 1, tIME: 1 };
+  var DROP_PNG = { tEXt: 1, zTXt: 1, iTXt: 1, eXIf: 1, tIME: 1, caBX: 1 };
 
   function sanitizePng(b) {
     var parts = [b.subarray(0, 8)];
@@ -691,6 +785,20 @@
     while (i + 8 <= riffEnd) {
       var id = latin1(b, i, i + 4), size = u32le(b, i + 4), d = i + 8, e = d + size;
       if (e > b.length) break;
+      addStructure(r, id.trim(), size + 8);
+      if (id === 'VP8X' && size >= 10) {
+        r.raw.width = 1 + (b[d + 4] | (b[d + 5] << 8) | (b[d + 6] << 16));
+        r.raw.height = 1 + (b[d + 7] | (b[d + 8] << 8) | (b[d + 9] << 16));
+      } else if (id === 'VP8 ' && !r.raw.width && size >= 10) {
+        r.raw.width = (b[d + 6] | (b[d + 7] << 8)) & 0x3FFF;
+        r.raw.height = (b[d + 8] | (b[d + 9] << 8)) & 0x3FFF;
+      } else if (id === 'VP8L' && !r.raw.width && size >= 5) {
+        var bits = b[d + 1] | (b[d + 2] << 8) | (b[d + 3] << 16) | (b[d + 4] << 24);
+        r.raw.width = (bits & 0x3FFF) + 1;
+        r.raw.height = ((bits >>> 14) & 0x3FFF) + 1;
+      } else if (id === 'C2PA') {
+        addC2pa(r, b, d, e);
+      }
       if (id === 'EXIF') reportTiff(r, parseTiff(b, matchAt(b, d, 'Exif\0\0') ? d + 6 : d, e));
       else if (id === 'XMP ') reportXmp(r, utf8(b, d, e), size);
       else if (id === 'ICCP') add(r, 'info', 'Colour profile', 'ICC profile');
@@ -706,7 +814,7 @@
     while (i + 8 <= riffEnd) {
       var id = latin1(b, i, i + 4), size = u32le(b, i + 4), e = i + 8 + size + (size & 1);
       if (i + 8 + size > b.length) throw new Error('Malformed WebP');
-      if (id !== 'EXIF' && id !== 'XMP ') {
+      if (id !== 'EXIF' && id !== 'XMP ' && id !== 'C2PA') {
         var chunk = b.subarray(i, Math.min(e, b.length));
         if (id === 'VP8X') {
           chunk = chunk.slice();
@@ -740,6 +848,8 @@
       if (j < 0) j = indexOf(b, 'II*\0\x08\0\0\0', 0);
       if (j >= 0) reportTiff(r, parseTiff(b, j, b.length));
     }
+    var jumb = indexOf(b, 'jumb', 0);
+    if (jumb >= 0 && indexOf(b, 'c2pa', jumb, jumb + 4096) >= 0) addC2pa(r, b, jumb, Math.min(b.length, jumb + 262144));
     var x = indexOf(b, '<x:xmpmeta', 0);
     if (x >= 0) {
       var xe = indexOf(b, '</x:xmpmeta>', x);
@@ -786,6 +896,11 @@
     sanitize: sanitize,
     detectFormat: detectFormat,
     formatBytes: formatBytes,
-    formatCoords: formatCoords
+    formatCoords: formatCoords,
+    tidy: tidy,
+    xmpValue: xmpValue,
+    parseXmpCoord: parseXmpCoord,
+    decodeUserComment: decodeUserComment,
+    decodeXp: decodeXp
   };
 });

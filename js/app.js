@@ -12,8 +12,11 @@
  *   5. Strip any block the browser's encoder may have added, scan the result
  *      again to prove it's clean, and show the before/after SHA-256.
  *
- * Everything happens in this tab. The page's Content-Security-Policy blocks
- * all network requests, so your photos can't be sent anywhere.
+ * Everything happens in this tab. The page's Content-Security-Policy only lets
+ * it fetch its own files, so your photos can't be sent anywhere.
+ *
+ * This file runs Clean mode and switches between Clean and Inspect
+ * (inspect-view.js). Shared helpers are in dom.js.
  */
 (function () {
   'use strict';
@@ -21,32 +24,9 @@
   var Meta = window.StripperMeta;
   var Zip = window.StripperZip;
 
-  // ---------------------------------------------------------------------------
-  // Small DOM helper — always uses textContent, never innerHTML, because
-  // metadata strings come from the file and must not be treated as HTML.
-  // ---------------------------------------------------------------------------
-
-  function h(tag, props) {
-    var el = document.createElement(tag);
-    if (props) {
-      Object.keys(props).forEach(function (k) {
-        var v = props[k];
-        if (v == null || v === false) return;
-        if (k === 'class') el.className = v;
-        else if (k === 'text') el.textContent = v;
-        else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
-        else el.setAttribute(k, v === true ? '' : v);
-      });
-    }
-    for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
-    return el;
-  }
-
-  function append(el, kid) {
-    if (kid == null || kid === false) return;
-    if (Array.isArray(kid)) { kid.forEach(function (k) { append(el, k); }); return; }
-    el.append(kid instanceof Node ? kid : String(kid));
-  }
+  var Places = window.StripperPlaces;
+  var D = window.StripperDOM;
+  var h = D.h; // always textContent, never innerHTML: metadata strings come from the file
 
   function $(id) { return document.getElementById(id); }
 
@@ -242,6 +222,11 @@
       return;
     }
     notify('');
+    if (mode === 'inspect') { window.StripperInspectView.add(files); return; }
+    cleanFiles(files);
+  }
+
+  function cleanFiles(files) {
     files.forEach(function (file) {
       var job = { id: nextId++, file: file, gen: 0, out: null };
       job.ui = createCard(job);
@@ -347,11 +332,20 @@
   }
 
   function mapLink(g) {
-    var lat = g.lat.toFixed(5), lon = g.lon.toFixed(5);
-    return h('a', {
-      class: 'maplink', target: '_blank', rel: 'noopener noreferrer',
-      href: 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lon + '#map=17/' + lat + '/' + lon
-    }, 'Show on map ↗');
+    return h('a', { class: 'maplink', target: '_blank', rel: 'noopener noreferrer', href: D.appleMapsUrl(g.lat, g.lon) },
+      'Open in Apple Maps ↗');
+  }
+
+  /** "near Montmartre, Paris, France", looked up offline; filled in once the town list is loaded. */
+  function townName(g) {
+    var el = h('span', { class: 'town' });
+    var fill = function () {
+      var d = Places.describe(g.lat, g.lon);
+      if (d) el.textContent = d.near.replace(/^In /, 'in ') + ' (' + d.where + ')';
+    };
+    if (Places.isLoaded()) fill();
+    else Places.load().then(fill, function () { /* town list unavailable: coordinates are enough */ });
+    return el;
   }
 
   function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
@@ -379,7 +373,7 @@
     var list = risky.length ? h('ul', { class: 'items' }, risky.map(function (it) {
       return h('li', { class: 'item sev-' + it.severity },
         h('span', { class: 'k', text: it.label }),
-        h('span', { class: 'v' }, h('span', { text: it.value }), it.gps ? [' ', mapLink(it.gps)] : null));
+        h('span', { class: 'v' }, h('span', { text: it.value }), it.gps ? [townName(it.gps), ' ', mapLink(it.gps)] : null));
     })) : null;
 
     var extra = [];
@@ -499,6 +493,34 @@
 
   loadOptions();
   els.qualityOut.textContent = els.quality.value;
+
+  // Clean / Inspect
+  var MODE_KEY = 'stripper:mode';
+  var mode = 'clean';
+  function setMode(next) {
+    mode = next === 'inspect' ? 'inspect' : 'clean';
+    document.body.setAttribute('data-mode', mode);
+    document.querySelectorAll('.mode').forEach(function (b) {
+      b.setAttribute('aria-selected', String(b.getAttribute('data-mode') === mode));
+    });
+    els.input.multiple = true;
+    try { localStorage.setItem(MODE_KEY, mode); } catch (e) { /* ignore */ }
+  }
+  try { setMode(localStorage.getItem(MODE_KEY) || 'clean'); } catch (e) { setMode('clean'); }
+  document.querySelectorAll('.mode').forEach(function (b) {
+    b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); });
+  });
+
+  window.Stripper = {
+    setMode: setMode,
+    /** Used by Inspect's "Make a clean copy" button. */
+    cleanFiles: function (files) {
+      setMode('clean');
+      cleanFiles(files);
+      var last = jobs[jobs.length - 1];
+      if (last) last.ui.card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   els.dropzone.addEventListener('click', function () { els.input.click(); });
   els.input.addEventListener('change', function () {

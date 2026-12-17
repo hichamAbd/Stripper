@@ -2,71 +2,71 @@
 
 **Share the photo, not your location.**
 
-Stripper is a small web app that removes every piece of hidden data from your photos before you post them online: GPS coordinates, date and time, phone model, serial numbers, editing history, embedded thumbnails, motion-photo video, all of it. It also gives every cleaned copy a brand-new checksum, so the file you post can't be matched byte-for-byte to your original.
+Live: **https://hichamabd.github.io/Stripper/**
 
-It runs **entirely in your browser**. Your photos are never uploaded anywhere: the page's Content-Security-Policy (`connect-src 'none'`) blocks all network requests, it loads no third-party code, fonts or analytics, and it keeps working in airplane mode.
+Stripper is a small web app with two modes:
 
-## Using it
+- **Clean** removes every piece of hidden data from your photos before you post them: GPS coordinates, date and time, phone model, serial numbers, editing history, embedded thumbnails, motion-photo video, all of it. Every cleaned copy also gets a brand-new checksum, so the file you post can't be matched byte-for-byte to your original.
+- **Inspect** shows what a photo gives away, in plain words, without changing it: the nearest town, when it was taken and whether it was dark, which phone and which lens (a selfie?), the camera settings, edits, "made with AI" labels, Facebook tracking codes, signs of cropping, and every raw detail in an "All details" fold-out.
 
-1. Open the site (see [Deploying](#deploying) below), or open `index.html` directly from a downloaded copy.
-2. Drop in your photos, pick them, or paste one.
-3. Stripper lists what each photo gives away. If there's GPS, it shows the coordinates and a "Show on map" link, so you can see what a stranger would see.
-4. Click **Download**, or **Save / Share…** on a phone to save straight to your photo library. With several photos, **Download all** gives you a zip.
+It runs **entirely in your browser**. Photos are never uploaded: the page's Content-Security-Policy only lets it load its own files, it uses no third-party code, fonts or analytics, and it keeps working in airplane mode. The one exception is **Open in Apple Maps** in Inspect mode, which sends the photo's position to Apple, and only when you tap it.
 
-**Options:** output format (same as original, JPEG or PNG), JPEG/WebP quality, max size (for example 1280 px, plenty for a review site), and random file names. Random names are on by default because names like `IMG_20261107_183012.jpg` reveal when a photo was taken.
+## Install on a phone
+
+Open the link in Safari and tap **Install** at the top: it shows the steps (••• next to the address bar → Share → Add to Home Screen → keep *Open as Web App* on → Add). On Android, Install opens the browser's own prompt. Once opened, the app works offline.
+
+**Updates:** tap the ⓘ button, then **Check for updates**. It only checks when you tap it.
+
+## What it stores
+
+Nothing about your photos. It remembers only which mode you last used (in the browser's storage, key `stripper:mode`) and your Clean options. The offline town list is kept in the browser's cache.
 
 ## How it works
 
 | Step | What happens |
 | --- | --- |
-| **Inspect** | `js/metadata.js` reads EXIF (including GPS and maker notes), XMP, IPTC, JPEG comments, PNG text chunks, WebP metadata chunks, embedded thumbnails and data hidden after the end of the image. HEIC/AVIF files are searched for EXIF and XMP blocks. |
-| **Rebuild** | The photo is decoded and only its pixels are drawn onto a fresh canvas, with EXIF rotation applied first so it stays the right way up. A new file is encoded from those pixels, so nothing from the original file is carried over. |
-| **New fingerprint** | Before encoding, a random patch of up to 32×32 pixels is shifted by exactly 1/255 in brightness. You can't see it, but it changes the bytes every time, even if you clean the same photo twice. An exact checksum (SHA-256, MD5…) of the posted photo will match neither your original nor any other copy you made. |
-| **Verify** | Any block the browser's own encoder may add is removed (`sanitize()`), then the result is scanned again. The card shows "All removed" only if nothing identifying is left, plus the before/after SHA-256. |
+| **Read** | `js/metadata.js` reads EXIF (including GPS and maker notes), XMP, IPTC, JPEG comments, PNG text chunks, WebP metadata chunks, Content Credentials (C2PA), embedded thumbnails and data hidden after the end of the image. HEIC/AVIF files are searched for EXIF and XMP blocks. |
+| **Explain** (Inspect) | `js/inspect.js` turns those tags into plain sentences. The nearest town comes from an offline list of 172,000 places (`data/places.js`, from [GeoNames](https://www.geonames.org/), CC BY 4.0), so the position never leaves the phone. Daylight is worked out from the sun's position at that time and place. |
+| **Rebuild** (Clean) | Only the pixels are drawn onto a fresh canvas, the right way up, and a new file is encoded from them, so nothing from the original file is carried over. |
+| **New fingerprint** | A random patch of up to 32×32 pixels is shifted by 1/255 in brightness. You can't see it, but every copy has a different checksum (SHA-256, MD5…). |
+| **Verify** | Any block the browser's encoder may add is removed, then the result is scanned again. The card says "All removed" only if nothing identifying is left. |
 
-Why re-encode instead of just deleting tags? Deleting tags only removes the blocks a tool knows about. Re-encoding from pixels removes everything, including vendor-specific blobs, embedded thumbnails (which can show a photo *before* it was cropped) and the video clip that motion/live photos tack onto the end of the file. The cost is a tiny quality loss at the default JPEG quality of 92, which you can raise to 100 in Options.
-
-The only thing left in a cleaned JPEG/WebP is a standard sRGB colour profile written by the browser, which is the same for everyone using that browser.
+The only thing left in a cleaned JPEG/WebP is a standard sRGB colour profile written by the browser, the same for everyone using that browser.
 
 ## What it can't do
 
 - **The picture itself can still identify a place.** Street signs, the view from a window, reflections or landmarks. Crop before you post.
-- **Reverse image search still works.** A new checksum defeats exact-file matching, but Google Lens, TinEye and similar compare what the image *looks like*. If the same photo is posted somewhere under your name, it can still be found.
-- **Camera sensor fingerprinting** (PRNU) is a forensic technique that can, with effort, link photos to the camera that took them. Re-encoding and downscaling weaken it but don't guarantee to defeat it. That's outside what a metadata tool can promise.
-- **HEIC photos** can only be opened in browsers that decode HEIC (Safari). On iPhone, the photo picker usually converts to JPEG for you anyway.
+- **Reverse image search still works.** A new checksum defeats exact-file matching, but Google Lens and TinEye compare what the image *looks like*.
+- **Camera sensor fingerprinting** (PRNU) can, with effort, link photos to the camera that took them. Re-encoding weakens it but can't promise to defeat it.
+- **HEIC photos** only open in browsers that decode HEIC (Safari). On iPhone, the photo picker usually converts to JPEG anyway.
 - Animated GIFs come out as a still PNG of the first frame.
-
-## Deploying
-
-It's a static site with no build step: `index.html`, `manifest.webmanifest`, `css/`, `js/`, `icons/`, `favicon.svg`.
-
-**GitHub Pages:** in the repository, go to *Settings → Pages → Build and deployment*, choose *Deploy from a branch*, select the branch and `/ (root)`, and save. The site appears at `https://<user>.github.io/Stripper/` after a minute.
-
-Any other static host works too (Netlify, Cloudflare Pages, your own server). You can also open `index.html` straight from disk.
 
 ## Development
 
-No dependencies are needed for the app or the unit tests.
+Plain HTML, CSS and JavaScript with no build step. No dependencies for the app or the unit tests.
 
 ```sh
 npm test            # unit tests (Node 20+)
-npm run test:e2e    # real-browser test; needs Playwright:
-                    #   npm i --no-save playwright && npx playwright install chromium
-python3 tests/fixtures/make_fixtures.py   # regenerate test images (needs Pillow)
-node scripts/make-icons.cjs                # re-render icons/*.png from icons/*.svg (needs Playwright)
+npm run test:e2e    # real-browser test (needs Playwright)
+python3 tests/fixtures/make_fixtures.py        # regenerate test images (needs Pillow)
+node scripts/make-icons.cjs                    # re-render icons/*.png (needs Playwright)
+python3 scripts/make-places.py DOWNLOAD_DIR    # rebuild data/places.js from GeoNames files
 ```
 
-The end-to-end test serves the site locally, uploads the fixtures, downloads every cleaned file and checks it: no metadata left, new checksum, correct orientation, two runs on the same photo give different checksums, and no network requests leave the page.
-
-The test images contain only fake data. Their GPS position is the Eiffel Tower.
+The browser test cleans and inspects the fixtures, checks the downloads, the Apple Maps link, Check for updates (newer, same, offline), the Install button, offline use, and that no request leaves the page. The test images contain only fake data; their GPS position is the Eiffel Tower.
 
 ```
-index.html          page and Content-Security-Policy
-css/styles.css      styles (light and dark)
-js/metadata.js      metadata scanner and container sanitizer (pure functions)
-js/zip.js           tiny zip writer for "Download all"
-js/app.js           UI and the re-encoding pipeline
-icons/              home-screen icons (SVG sources and rendered PNGs)
-manifest.webmanifest  app name and icons for Android / "Add to Home Screen"
-tests/              unit tests, browser test, fixtures
+index.html            page and Content-Security-Policy
+css/styles.css        styles (light and dark)
+js/metadata.js        metadata scanner and sanitizer (pure functions)
+js/inspect.js         Inspect: plain-language findings (pure functions)
+js/places.js          offline nearest-town lookup
+js/dom.js             small DOM helpers
+js/shell.js           version, Check for updates, Install, no-zoom
+js/inspect-view.js    Inspect screen
+js/app.js             Clean screen and the re-encoding pipeline
+js/zip.js             tiny zip writer for "Download all"
+data/places.js        town list (generated, GeoNames CC BY 4.0)
+sw.js                 service worker (offline)
+version.json          latest version number, read by Check for updates
 ```

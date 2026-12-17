@@ -4,7 +4,7 @@
   "description": "Remove GPS location and every other hidden tag from photos before you share them. Runs entirely in your browser.",
   "start_url": "./",
   "scope": "./",
-  "display": "browser",
+  "display": "standalone",
   "background_color": "#f6f5f1",
   "theme_color": "#17694f",
   "icons": [

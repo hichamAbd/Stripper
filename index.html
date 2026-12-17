@@ -2,11 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- No network access at all: scripts and styles only from this site, and
-       connect-src 'none' means the page cannot send your photos anywhere. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <!-- The page can only load its own files: no outside scripts, fonts or
+       trackers, and connect-src 'self' means it can only fetch from this site
+       (used for version.json), so your photos can't be sent anywhere. -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; manifest-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Stripper — remove location &amp; hidden data from photos</title>
   <meta name="description" content="Remove GPS location, camera details and every other hidden tag from your photos before you share them. Runs entirely in your browser; nothing is uploaded.">
@@ -22,9 +23,14 @@
   <link rel="stylesheet" href="css/styles.css">
   <script src="js/metadata.js" defer></script>
   <script src="js/zip.js" defer></script>
+  <script src="js/places.js" defer></script>
+  <script src="js/inspect.js" defer></script>
+  <script src="js/dom.js" defer></script>
+  <script src="js/shell.js" defer></script>
+  <script src="js/inspect-view.js" defer></script>
   <script src="js/app.js" defer></script>
 </head>
-<body>
+<body data-mode="clean">
   <header class="site-header">
     <div class="wrap header-row">
       <a class="brand" href="./" aria-label="Stripper home">
@@ -37,7 +43,16 @@
         </svg>
         <span>Stripper</span>
       </a>
-      <span class="header-note">Nothing leaves your device</span>
+      <div class="header-actions">
+        <span class="header-note">Nothing leaves your device</span>
+        <button type="button" class="pill" id="install" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/></svg>
+          Install
+        </button>
+        <button type="button" class="icon-btn round" id="open-about" aria-label="About Stripper" title="About">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><path d="M12 7.6v.1"/></svg>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -56,6 +71,19 @@
       </ul>
     </section>
 
+    <div class="modes" role="tablist" aria-label="Mode">
+      <button type="button" role="tab" class="mode" id="mode-clean" data-mode="clean" aria-selected="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><path d="M12 3.5 19.5 7v5c0 4.4-3.1 7.6-7.5 8.5-4.4-.9-7.5-4.1-7.5-8.5V7z"/><path d="m8.8 12 2.3 2.3 4.2-4.4"/></svg>
+        Clean
+      </button>
+      <button type="button" role="tab" class="mode" id="mode-inspect" data-mode="inspect" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>
+        Inspect
+      </button>
+    </div>
+    <p class="mode-hint for-clean">Remove every hidden detail before you share a photo.</p>
+    <p class="mode-hint for-inspect">See everything a photo gives away. Nothing is changed.</p>
+
     <section class="drop" aria-label="Add photos">
       <input type="file" id="file-input" accept="image/*" multiple hidden>
       <div class="dropzone" id="dropzone">
@@ -64,7 +92,10 @@
           <circle cx="17" cy="20" r="3"/>
           <path d="m9 34 9.5-9 6.5 6 5-4.5L39 34"/>
         </svg>
-        <p class="drop-title"><span class="for-pointer">Drop photos here</span><span class="for-touch">Add your photos</span></p>
+        <p class="drop-title">
+          <span class="for-clean"><span class="for-pointer">Drop photos here</span><span class="for-touch">Add your photos</span></span>
+          <span class="for-inspect"><span class="for-pointer">Drop a photo to inspect</span><span class="for-touch">Choose a photo to inspect</span></span>
+        </p>
         <p class="drop-sub for-pointer">or</p>
         <button type="button" class="btn primary big">Choose photos</button>
         <p class="drop-hint">JPEG, PNG, WebP, HEIC (in Safari) · as many as you like · you can also paste</p>
@@ -72,7 +103,7 @@
       <p class="notice" id="notice" role="alert" hidden></p>
     </section>
 
-    <details class="options">
+    <details class="options for-clean">
       <summary>Options</summary>
       <div class="options-grid">
         <label class="field">
@@ -105,9 +136,14 @@
       <p class="muted small">Changing an option re-cleans the photos already in the list.</p>
     </details>
 
-    <section class="results" id="results" aria-live="polite"></section>
+    <section class="results for-clean" id="results" aria-live="polite"></section>
+    <section class="results for-inspect" id="inspect-results" aria-live="polite"></section>
 
-    <div class="bulk" id="bulk" hidden>
+    <div class="bulk for-inspect" id="inspect-bulk" hidden>
+      <button type="button" class="btn ghost" id="inspect-clear">Clear list</button>
+    </div>
+
+    <div class="bulk for-clean" id="bulk" hidden>
       <button type="button" class="btn primary" id="download-all" hidden>Download all (.zip)</button>
       <button type="button" class="btn ghost" id="clear-all">Clear list</button>
     </div>
@@ -149,7 +185,7 @@
 
       <h2>How it works</h2>
       <ol class="steps">
-        <li><strong>Inspect.</strong> Stripper reads the file and shows you exactly what it gives away.</li>
+        <li><strong>Inspect.</strong> Stripper reads the file and shows you exactly what it gives away. Switch to <em>Inspect</em> for the full picture: the nearest town, the time of day and whether it was dark, which phone and lens, edits, “made with AI” labels and every raw detail.</li>
         <li><strong>Rebuild.</strong> It keeps only the visible pixels, the right way up, and nudges a tiny random patch by 1/255. You can’t see it, but every copy is unique.</li>
         <li><strong>Verify.</strong> The new file is scanned again to confirm nothing survived, and you can compare the before and after fingerprints.</li>
       </ol>
@@ -159,7 +195,7 @@
         <li><strong>The picture itself can still give you away.</strong> A street sign, the view from your window, a reflection or a recognisable landmark says more than any tag. Crop before you post.</li>
         <li><strong>Reverse image search still works.</strong> A new checksum stops exact-file matching, but services like Google Lens compare what a picture <em>looks like</em>. If you posted the same photo under your name somewhere else, it can still be found.</li>
         <li><strong>Most big sites strip GPS on upload, but not all do</strong>, and you can’t see what they keep for themselves. Cleaning first means they never receive it.</li>
-        <li><strong>Want to check it’s really offline?</strong> Load this page, switch on airplane mode and use it. It keeps working, because nothing is sent anywhere.</li>
+        <li><strong>Want to check it’s really offline?</strong> Load this page, switch on airplane mode and use it. It keeps working, because nothing is sent anywhere. The only exception is “Open in Apple Maps” in Inspect mode, and only when you tap it.</li>
       </ul>
     </section>
   </main>
@@ -170,5 +206,44 @@
         <a href="https://github.com/hichamAbd/Stripper" rel="noopener noreferrer">Source code</a></p>
     </div>
   </footer>
+
+  <dialog class="sheet" id="about-sheet" aria-labelledby="about-title">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <h2 id="about-title">Stripper</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+      </div>
+      <p class="muted">Removes and reveals the hidden data in photos, entirely on your device.</p>
+      <div class="about-version">
+        <div><span class="muted small">Version</span> <strong id="about-version"></strong></div>
+        <button type="button" class="btn" id="check-updates">Check for updates</button>
+      </div>
+      <div class="update-status" id="update-status" role="status"></div>
+      <p class="small"><strong>What’s new:</strong> <span id="about-notes"></span></p>
+      <p class="small muted">Town names: <a href="https://www.geonames.org/" rel="noopener noreferrer" target="_blank">GeoNames</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener noreferrer" target="_blank">CC BY 4.0</a>. <a href="https://github.com/hichamAbd/Stripper" rel="noopener noreferrer" target="_blank">Source code</a>.</p>
+    </div>
+  </dialog>
+
+  <dialog class="sheet" id="install-sheet" aria-labelledby="install-title">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <h2 id="install-title">Add Stripper to your Home Screen</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+      </div>
+      <div id="install-ios">
+        <ol class="install-steps">
+          <li><span class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24" class="icon"><circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/></svg></span>Tap <strong>•••</strong> next to the address bar.</li>
+          <li><span class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24" class="icon"><path d="M12 14.5V3.5"/><path d="m8 7.5 4-4 4 4"/><path d="M8.5 10.5h-2a1.5 1.5 0 0 0-1.5 1.5v7a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-2"/></svg></span>Tap <strong>Share</strong>.</li>
+          <li><span class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24" class="icon"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg></span>Tap <strong>Add to Home Screen</strong>.</li>
+          <li><span class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24" class="icon"><rect x="3.5" y="7.5" width="17" height="9" rx="4.5"/><circle cx="16" cy="12" r="2.6"/></svg></span>Keep <strong>Open as Web App</strong> on, then tap <strong>Add</strong>.</li>
+        </ol>
+        <p class="small muted">Don’t see Share? You may be in another app’s built-in browser. Open this page in Safari.</p>
+      </div>
+      <div id="install-other" hidden>
+        <p>Open your browser’s menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>. In Safari on a Mac: <strong>File › Add to Dock</strong>.</p>
+      </div>
+      <div class="sheet-actions"><button type="button" id="copy-link">Copy link</button></div>
+    </div>
+  </dialog>
 </body>
 </html>
