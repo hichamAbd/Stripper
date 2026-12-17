@@ -815,7 +815,70 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 10px 0 0
 
 .town:empty { display: none; }
 
-/* ---------- Sheets (About, Install) ---------- */
+/* Hidden pictures: a small gallery at the top of an Inspect card */
+
+.hp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 14px 12px;
+  padding: 6px 0 8px;
+}
+
+.hp-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.hp-tile:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 3px; border-radius: 12px; }
+
+.hp-media {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface-2);
+  transition: border-color 0.15s;
+}
+.hp-tile:hover .hp-media { border-color: var(--line-strong); }
+.hp-media img, .hp-media video { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+.hp-play {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  width: 26px;
+  height: 26px;
+  padding: 6px 5px 6px 7px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  fill: currentColor;
+  stroke: none;
+}
+
+.hp-broken { padding: 10px; color: var(--muted); font-size: 0.8125rem; text-align: center; }
+
+.hp-label { font-size: 0.875rem; font-weight: 650; line-height: 1.35; }
+.hp-verdict { font-size: 0.8125rem; font-weight: 600; line-height: 1.35; }
+.hp-verdict.tone-danger { color: var(--danger); }
+.hp-verdict.tone-warn { color: var(--warn); }
+.hp-verdict.tone-ok { color: var(--accent); }
+.hp-info { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+
+/* ---------- Sheets (About, Install, picture viewer) ---------- */
 
 dialog.sheet {
   position: fixed;
@@ -904,6 +967,28 @@ dialog.sheet::backdrop { background: rgba(10, 10, 14, 0.45); }
 .step-icon .icon { width: 22px; height: 22px; }
 .step-icon circle { fill: currentColor; }
 
+dialog.sheet.viewer { width: min(560px, calc(100% - 20px)); }
+
+.viewer-frame {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.viewer-frame img, .viewer-frame video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.viewer-media { margin: 12px 0; max-height: 62vh; }
+.viewer-media img, .viewer-media video { max-height: 62vh; }
+
+.viewer-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.viewer-compare figure { margin: 0; min-width: 0; }
+.viewer-compare .viewer-frame { aspect-ratio: 1; }
+.viewer-compare figcaption { margin-top: 6px; text-align: center; color: var(--muted); font-size: 0.8125rem; }
+
+.sheet-body > .hp-verdict { margin: 0 0 4px; font-size: 0.9375rem; }
+.viewer-note { margin: 0 0 6px !important; }
+
 .sheet-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .sheet-actions .chip { min-height: 40px; padding: 0 16px 0 13px; font-size: 0.9375rem; }
 
@@ -987,6 +1072,7 @@ dialog.sheet::backdrop { background: rgba(10, 10, 14, 0.45); }
   .all-details-body { padding: 0 14px 14px; }
   .inspect-card > .actions { padding: 12px 14px 14px; }
   .raw-row { grid-template-columns: 1fr; gap: 1px; }
+  .hp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px; }
 }
 
 @media (max-width: 400px) {
@@ -998,6 +1084,6 @@ dialog.sheet::backdrop { background: rgba(10, 10, 14, 0.45); }
 
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation-duration: 2.4s; }
-  .btn, .dropzone, .chip, .mode, .all-details summary::before, .options summary::before { transition: none; }
+  .btn, .dropzone, .chip, .mode, .hp-media, .all-details summary::before, .options summary::before { transition: none; }
   dialog.sheet[open] { animation: none; }
 }

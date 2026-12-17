@@ -96,7 +96,7 @@ test('XMP-only GPS is found', () => {
   assert.ok(Math.abs(r.gps.lon + 2.2945) < 1e-5);
 });
 
-for (const name of ['gps.jpg', 'rotated.jpg', 'text.png', 'exif.webp']) {
+for (const name of ['gps.jpg', 'rotated.jpg', 'text.png', 'exif.webp', 'cropped.jpg', 'edited.jpg', 'motion.jpg', 'portrait.jpg']) {
   test(`sanitize removes every risky block from ${name}`, () => {
     const input = fixture(name);
     const out = Meta.sanitize(input);
@@ -125,7 +125,7 @@ test('sanitize clears WebP VP8X metadata flags and fixes the RIFF size', () => {
 test('never throws on truncated or corrupted files', () => {
   let seed = 1;
   const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
-  for (const name of ['gps.jpg', 'rotated.jpg', 'text.png', 'exif.webp']) {
+  for (const name of ['gps.jpg', 'rotated.jpg', 'text.png', 'exif.webp', 'cropped.jpg', 'edited.jpg', 'motion.jpg', 'portrait.jpg']) {
     const input = fixture(name);
     for (let cut = 0; cut < input.length; cut += 7) Meta.scan(input.subarray(0, cut));
     for (let n = 0; n < 300; n++) {

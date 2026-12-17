@@ -9,6 +9,7 @@
   'use strict';
 
   var Meta = window.StripperMeta;
+  var Extras = window.StripperExtras;
   var Inspect = window.StripperInspect;
   var Places = window.StripperPlaces;
   var D = window.StripperDOM;
@@ -16,6 +17,9 @@
 
   var list = document.getElementById('inspect-results');
   var clearBar = document.getElementById('inspect-bulk');
+  var viewer = document.getElementById('viewer-sheet');
+  var viewerBody = document.getElementById('viewer-body');
+  var reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   var items = [];
 
   function add(files) {
@@ -33,6 +37,7 @@
   function remove(it) {
     it.alive = false;
     if (it.url) URL.revokeObjectURL(it.url);
+    (it.urls || []).forEach(function (u) { URL.revokeObjectURL(u); });
     it.card.remove();
     items.splice(items.indexOf(it), 1);
     clearBar.hidden = !items.length;
@@ -45,18 +50,221 @@
     it.url = URL.createObjectURL(it.file);
     return new Promise(function (resolve) {
       var img = new Image();
-      img.onload = function () { it.decoded = { width: img.naturalWidth, height: img.naturalHeight }; resolve(true); };
+      img.onload = function () { it.img = img; it.decoded = { width: img.naturalWidth, height: img.naturalHeight }; resolve(true); };
       img.onerror = function () { resolve(false); };
       img.src = it.url;
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Hidden pictures: previews, depth and HDR maps, portrait originals, video
+  // ---------------------------------------------------------------------------
+
+  function loadImage(url) {
+    return new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { resolve(null); };
+      img.src = url;
+    });
+  }
+
+  function orientationOf(report) {
+    var t = report.raw && report.raw.tiff[0];
+    var o = t && t.ifd0.get(0x0112);
+    return o && Array.isArray(o.value) && o.value[0] >= 1 && o.value[0] <= 8 ? o.value[0] : 1;
+  }
+
+  /** Turn a picture the way the photo's rotation flag says (hidden previews have no flag of their own). */
+  function orient(img, o) {
+    var w = img.naturalWidth, h = img.naturalHeight, c = document.createElement('canvas');
+    c.width = o >= 5 ? h : w;
+    c.height = o >= 5 ? w : h;
+    var ctx = c.getContext('2d');
+    var m = { 2: [-1, 0, 0, 1, w, 0], 3: [-1, 0, 0, -1, w, h], 4: [1, 0, 0, -1, 0, h], 5: [0, 1, 1, 0, 0, 0],
+      6: [0, 1, -1, 0, h, 0], 7: [0, -1, -1, 0, h, w], 8: [0, -1, 1, 0, 0, w] }[o];
+    if (m) ctx.transform.apply(ctx, m);
+    ctx.drawImage(img, 0, 0);
+    return c;
+  }
+
+  function sizeOf(src) { return { w: src.naturalWidth || src.width, h: src.naturalHeight || src.height }; }
+
+  function shrink(src, max) {
+    var s = sizeOf(src), k = Math.min(1, max / Math.max(s.w, s.h));
+    var c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(s.w * k));
+    c.height = Math.max(1, Math.round(s.h * k));
+    var ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(src, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  /** Small previews are often padded with black bars; find the picture inside them. */
+  function trimBars(c) {
+    var w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data;
+    function lum(x, y) { var i = (y * w + x) * 4; return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; }
+    function darkRow(y) { for (var x = 0; x < w; x++) if (lum(x, y) > 24) return false; return true; }
+    function darkCol(x, t, b) { for (var y = t; y < b; y++) if (lum(x, y) > 24) return false; return true; }
+    var top = 0, bottom = h, left = 0, right = w;
+    while (top < h * 0.4 && darkRow(top)) top++;
+    while (bottom > h * 0.6 && darkRow(bottom - 1)) bottom--;
+    while (left < w * 0.4 && darkCol(left, top, bottom)) left++;
+    while (right > w * 0.6 && darkCol(right - 1, top, bottom)) right--;
+    return { x: left, y: top, w: right - left, h: bottom - top };
+  }
+
+  function grid(c, box, n) {
+    var g = document.createElement('canvas');
+    g.width = g.height = n;
+    var ctx = g.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(c, box.x, box.y, box.w, box.h, 0, 0, n, n);
+    var d = ctx.getImageData(0, 0, n, n).data, out = new Float32Array(n * n);
+    for (var i = 0; i < n * n; i++) out[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+    return out;
+  }
+
+  /** Does a hidden preview show the same picture as the photo? */
+  function compare(preview, photo) {
+    var a = shrink(preview, 256), b = shrink(photo, 256);
+    var box = trimBars(a), whole = { x: 0, y: 0, w: b.width, h: b.height };
+    if (box.w < 4 || box.h < 4) return null;
+    if (Math.abs((box.w / box.h) / (whole.w / whole.h) - 1) > 0.04) {
+      return { tone: 'danger', text: 'Shows the photo before it was cropped' };
+    }
+    var N = 32, B = 4, g1 = grid(a, box, N), g2 = grid(b, whole, N), total = 0, worst = 0;
+    for (var by = 0; by < N; by += B) {
+      for (var bx = 0; bx < N; bx += B) {
+        var sum = 0;
+        for (var y = by; y < by + B; y++) for (var x = bx; x < bx + B; x++) sum += Math.abs(g1[y * N + x] - g2[y * N + x]);
+        total += sum;
+        worst = Math.max(worst, sum / (B * B));
+      }
+    }
+    if (worst > 28 || total / (N * N) > 16) return { tone: 'warn', text: 'Different from the photo: it was edited after this preview was made' };
+    return { tone: 'ok', text: 'Matches the photo' };
+  }
+
+  function track(it, url) { (it.urls = it.urls || []).push(url); return url; }
+
+  function prepareExtras(it, bytes) {
+    var o = orientationOf(it.report);
+    it.extras = Extras.extract(bytes);
+    return Promise.all(it.extras.map(function (x) {
+      x.url = track(it, URL.createObjectURL(new Blob([x.bytes], { type: x.mime })));
+      x.bytes = null;
+      x.isVideo = x.mime.indexOf('video/') === 0;
+      x.display = x.url;
+      if (x.isVideo) return null;
+      return loadImage(x.url).then(function (img) {
+        if (!img) { x.broken = true; return null; }
+        var turn = o > 1 && !x.ownOrientation;
+        var shown = turn ? orient(img, o) : img;
+        var size = sizeOf(shown);
+        x.width = size.w;
+        x.height = size.h;
+        if (x.compare && it.img) {
+          try { x.verdict = compare(shown, it.img); } catch (e) { /* canvas unavailable: no verdict */ }
+        }
+        if (!turn) return null;
+        return new Promise(function (resolve) {
+          shown.toBlob(function (blob) {
+            if (blob) x.display = track(it, URL.createObjectURL(blob));
+            resolve();
+          }, 'image/png');
+        });
+      });
+    })).catch(function () { /* show what we have */ });
+  }
+
+  var SOURCES = {
+    EXIF: 'found in the EXIF data', JFXX: 'found in the JFIF header', Photoshop: 'found in the Photoshop data',
+    XMP: 'found in the XMP data', 'Extended XMP': 'found in the extended XMP data',
+    'Multi-picture index': 'found after the end of the photo (multi-picture index)', 'After the photo': 'found after the end of the photo'
+  };
+
+  function seconds(n) { return (n < 10 ? Math.round(n * 10) / 10 : Math.round(n)) + ' s'; }
+
+  function infoLine(x) {
+    var parts = [];
+    if (x.isVideo) { if (x.duration) parts.push(seconds(x.duration) + ' video'); }
+    else if (x.width && x.height) parts.push(x.width + ' × ' + x.height + ' px');
+    parts.push(Meta.formatBytes(x.size));
+    return parts.join(' · ');
+  }
+
+  function media(x, big) {
+    if (x.isVideo) {
+      var v = h('video', { src: x.url, muted: true, loop: true, playsinline: true, preload: 'metadata' });
+      v.muted = true;
+      if (big) { v.controls = true; v.autoplay = true; }
+      else if (!reduceMotion) v.autoplay = true;
+      return v;
+    }
+    if (x.broken) return h('span', { class: 'hp-broken', text: /heic|avif/.test(x.mime) ? 'Can’t be shown in this browser' : 'Can’t be shown' });
+    return h('img', { src: x.display, alt: x.label });
+  }
+
+  function tile(it, x) {
+    return h('button', { type: 'button', class: 'hp-tile', onclick: function () { openViewer(it, x); } },
+      h('span', { class: 'hp-media' }, media(x, false), x.isVideo ? D.icon(D.ICONS.play, 'hp-play') : null),
+      h('span', { class: 'hp-label', text: x.label }),
+      x.verdict ? h('span', { class: 'hp-verdict tone-' + x.verdict.tone, text: x.verdict.text }) : null,
+      h('span', { class: 'hp-info', text: infoLine(x) }));
+  }
+
+  function picturesGroup(it) {
+    if (!it.extras || !it.extras.length) return null;
+    return h('section', { class: 'facts-group pictures-group' },
+      h('h4', null, D.icon(D.ICONS.pictures), 'Hidden pictures'),
+      h('div', { class: 'hp-grid' }, it.extras.map(function (x) { return tile(it, x); })));
+  }
+
+  function openViewer(it, x) {
+    var parts = [h('div', { class: 'sheet-head' },
+      h('h2', { text: x.label }),
+      h('button', { type: 'button', class: 'icon-btn', 'data-close': true, 'aria-label': 'Close' }, '×'))];
+    if (x.verdict && x.verdict.tone !== 'ok' && it.previewOk) {
+      parts.push(h('div', { class: 'viewer-compare' },
+        h('figure', null, h('div', { class: 'viewer-frame' }, media(x, true)), h('figcaption', { text: 'Hidden inside' })),
+        h('figure', null, h('div', { class: 'viewer-frame' }, h('img', { src: it.url, alt: 'The photo' })), h('figcaption', { text: 'The photo' }))));
+    } else {
+      parts.push(h('div', { class: 'viewer-frame viewer-media' }, media(x, true)));
+    }
+    if (x.verdict) parts.push(h('p', { class: 'hp-verdict tone-' + x.verdict.tone, text: x.verdict.text }));
+    parts.push(h('p', { class: 'viewer-note', text: x.note }));
+    parts.push(h('p', { class: 'small muted', text: infoLine(x) + ' · ' + (SOURCES[x.source] || x.source) }));
+    viewerBody.replaceChildren.apply(viewerBody, parts);
+    window.StripperShell.openSheet(viewer);
+  }
+
+  viewer.addEventListener('close', function () { viewerBody.replaceChildren(); });
+
+  function picturesSummary(it) {
+    var x = it.extras || [];
+    var tone = function (t) { return x.some(function (e) { return e.verdict && e.verdict.tone === t; }); };
+    return { cropped: tone('danger'), edited: tone('warn'), video: x.some(function (e) { return e.isVideo; }) };
+  }
+
+  function picturesText(it) {
+    if (!it.extras || !it.extras.length) return '';
+    return '\n\nHIDDEN PICTURES\n' + it.extras.map(function (x) {
+      return '  ' + x.label + ': ' + infoLine(x) + (x.verdict ? ' (' + x.verdict.text + ')' : '');
+    }).join('\n');
+  }
+
+  // ---------------------------------------------------------------------------
+
   function run(it) {
     Promise.all([D.readBytes(it.file), decode(it)]).then(function (res) {
-      if (!it.alive) return;
-      var report = Meta.scan(res[0]);
-      it.report = report;
+      if (!it.alive) return null;
+      it.report = Meta.scan(res[0]);
       it.previewOk = res[1];
+      return prepareExtras(it, res[0]).then(function () { return it.report; });
+    }).then(function (report) {
+      if (!report || !it.alive) return;
       var needsPlaces = report.gps && !Places.isLoaded();
       render(it, needsPlaces);
       if (needsPlaces) {
@@ -94,6 +302,7 @@
       fileName: it.file.name,
       fileSize: it.file.size,
       decoded: it.decoded,
+      pictures: picturesSummary(it),
       places: Places,
       placesPending: placesPending
     });
@@ -121,7 +330,7 @@
       h('summary', null, 'All details', h('span', { class: 'count', text: String(result.rawCount) })),
       h('div', { class: 'all-details-body' },
         h('div', { class: 'all-details-tools' }, D.copyButton(function () {
-          return Inspect.toText(result, it.file.name || 'Photo');
+          return Inspect.toText(result, it.file.name || 'Photo') + picturesText(it);
         }, 'Copy everything')),
         result.raw.map(function (gr) {
           return h('div', { class: 'raw-group' },
@@ -137,7 +346,7 @@
       }, 'Make a clean copy'));
 
     it.card.className = 'card inspect-card is-done';
-    it.card.replaceChildren(head, h('div', { class: 'facts-groups' }, sections), details, actions);
+    it.card.replaceChildren(head, h('div', { class: 'facts-groups' }, picturesGroup(it), sections), details, actions);
   }
 
   document.getElementById('inspect-clear').addEventListener('click', clearAll);

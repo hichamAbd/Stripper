@@ -1,4 +1,4 @@
 {
-  "version": 2,
-  "notes": "New Inspect mode: see where, when and with what a photo was taken, plus every hidden detail."
+  "version": 3,
+  "notes": "Inspect now shows the pictures hidden inside a photo: the preview from before it was cropped or edited, motion-photo videos, depth and HDR maps."
 }

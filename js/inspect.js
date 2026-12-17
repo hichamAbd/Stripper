@@ -617,6 +617,18 @@
     } else {
       headline = { tone: 'ok', text: 'This photo carries no hidden details about you.' };
     }
+    // What the hidden pictures showed (worked out by the page, which can decode them)
+    var pics = ctx.pictures || {};
+    var also = [];
+    if (pics.cropped) also.push('Its hidden preview shows it before it was cropped.');
+    else if (pics.edited) also.push('Its hidden preview shows it before it was edited.');
+    if (pics.video) also.push('It also hides a video clip.');
+    if (also.length) {
+      var tone = pics.cropped || headline.tone === 'danger' ? 'danger' : 'warn';
+      headline = headline.tone === 'ok'
+        ? { tone: tone, text: also.join(' ').replace('It also hides', 'It hides') }
+        : { tone: tone, text: headline.text + ' ' + also.join(' ') };
+    }
 
     var sections = [
       { id: 'where', title: 'Where', facts: where },

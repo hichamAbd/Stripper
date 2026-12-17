@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const Meta = require('../js/metadata.js');
+const Extras = require('../js/extras.js');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fixtures = path.join(root, 'tests', 'fixtures');
 
@@ -185,6 +186,58 @@ try {
   assert.equal(await page.getAttribute('body', 'data-mode'), 'inspect');
   await page.click('#mode-clean');
   console.log('  ✓ mode remembered after reload');
+
+  // ---------- Hidden pictures ----------
+  await page.click('#mode-inspect');
+  await page.setInputFiles('#file-input', ['cropped.jpg', 'edited.jpg', 'motion.jpg', 'portrait.jpg'].map((n) => path.join(fixtures, n)));
+  await page.waitForFunction(() => document.querySelectorAll('.inspect-card.is-done').length === 4, null, { timeout: 30000 });
+  const hp = page.locator('.inspect-card');
+  const tileTexts = (i) => hp.nth(i).locator('.hp-tile').evaluateAll((els) => els.map((e) => e.innerText.replace(/\s+/g, ' ')));
+  const cropTiles = await tileTexts(0);
+  assert.equal(cropTiles.length, 2);
+  assert.match(cropTiles[0], /^Hidden preview Shows the photo before it was cropped 160 × 120 px/);
+  assert.match(await hp.nth(0).locator('.headline').innerText(), /before it was cropped/);
+  assert.match((await tileTexts(1))[0], /Different from the photo: it was edited/);
+  assert.match((await tileTexts(1))[0], /160 × 120 px/, 'sideways preview is turned upright');
+  const motionTiles = await tileTexts(2);
+  assert.match(motionTiles[0], /^Motion photo video 1 s video/);
+  assert.match(motionTiles[1], /^HDR brightness map/);
+  assert.match(await hp.nth(2).locator('.headline').innerText(), /hides a video clip/);
+  const portraitTiles = await tileTexts(3);
+  assert.deepEqual(portraitTiles.map((t) => t.split(/ (Matches|\d)/)[0]), ['Editing app preview', 'Original before the blur', 'Depth map']);
+  assert.match(portraitTiles[0], /Matches the photo/);
+  // every hidden picture actually shows
+  const broken = await page.$$eval('.hp-media img', (imgs) => imgs.filter((i) => !i.complete || !i.naturalWidth).length);
+  assert.equal(broken, 0);
+  console.log('  ✓ hidden pictures: uncropped preview, edited preview, video, HDR map, portrait original and depth');
+
+  // Viewer: side by side for the uncropped preview, a playing video for the motion photo
+  await hp.nth(0).locator('.hp-tile').first().click();
+  assert.ok(await page.locator('#viewer-sheet').isVisible());
+  assert.deepEqual(await page.locator('#viewer-body figcaption').allInnerTexts(), ['Hidden inside', 'The photo']);
+  await page.keyboard.press('Escape');
+  assert.ok(!(await page.locator('#viewer-sheet').isVisible()));
+  await hp.nth(2).locator('.hp-tile').first().click();
+  const video = page.locator('#viewer-body video');
+  assert.match(await video.getAttribute('src'), /^blob:/);
+  if (await page.evaluate(() => document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"'))) {
+    await page.waitForFunction(() => { const v = document.querySelector('#viewer-body video'); return v && v.readyState >= 2 && v.videoWidth === 64; }, null, { timeout: 10000 });
+    console.log('  ✓ viewer: side-by-side comparison, motion-photo video plays');
+  } else {
+    console.log('  ✓ viewer: side-by-side comparison (this browser has no H.264, video playback not checked)');
+  }
+  await page.locator('#viewer-body [data-close]').click();
+  await page.waitForFunction(() => !document.getElementById('viewer-sheet').open && !document.getElementById('viewer-body').childElementCount);
+
+  // A clean copy of the motion photo keeps none of it
+  await hp.nth(2).getByRole('button', { name: 'Make a clean copy' }).click();
+  const motionCard = page.locator('#results .card').last();
+  await motionCard.locator('a.download').waitFor({ timeout: 30000 });
+  const [motionDl] = await Promise.all([page.waitForEvent('download'), motionCard.locator('a.download').click()]);
+  const motionClean = new Uint8Array(fs.readFileSync(await motionDl.path()));
+  assert.deepEqual(Extras.extract(motionClean), []);
+  assert.ok(!Buffer.from(motionClean).includes('ftyp'), 'no video left');
+  console.log('  ✓ clean copy of a motion photo has no video or extra pictures');
 
   const external = requests.filter((u) => !u.startsWith(origin) && !u.startsWith('blob:') && !u.startsWith('data:'));
   assert.deepEqual(external, [], 'page made outside requests');

@@ -229,3 +229,17 @@ test('never throws on broken or empty files', () => {
     assert.ok(r.headline && Array.isArray(r.sections) && Array.isArray(r.raw));
   }
 });
+
+test('the headline mentions a preview from before cropping and a hidden video', () => {
+  const report = Meta.scan(fixture('gps.jpg'));
+  const cropped = Inspect.analyze(report, { now: NOW, pictures: { cropped: true, video: true } });
+  assert.equal(cropped.headline.tone, 'danger');
+  assert.match(cropped.headline.text, /it was taken\. Its hidden preview shows it before it was cropped\. It also hides a video clip\.$/);
+
+  const plain = Inspect.analyze(Meta.scan(fixture('plain.jpg')), { now: NOW, pictures: { edited: true } });
+  assert.equal(plain.headline.tone, 'warn');
+  assert.equal(plain.headline.text, 'Its hidden preview shows it before it was edited.');
+
+  const video = Inspect.analyze(Meta.scan(fixture('plain.jpg')), { now: NOW, pictures: { video: true } });
+  assert.equal(video.headline.text, 'It hides a video clip.');
+});

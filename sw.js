@@ -6,7 +6,7 @@
  * The town list (data/places.js) lives in its own cache so it isn't
  * downloaded again with every app update; bump PLACES_CACHE when it changes.
  */
-var VERSION = 2;
+var VERSION = 3;
 var APP_CACHE = 'stripper-app-v' + VERSION;
 var PLACES_CACHE = 'stripper-places-v1';
 
@@ -15,6 +15,7 @@ var APP_FILES = [
   'index.html',
   'css/styles.css',
   'js/metadata.js',
+  'js/extras.js',
   'js/zip.js',
   'js/places.js',
   'js/inspect.js',

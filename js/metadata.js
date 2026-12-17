@@ -897,6 +897,7 @@
     detectFormat: detectFormat,
     formatBytes: formatBytes,
     formatCoords: formatCoords,
+    parseTiff: parseTiff,
     tidy: tidy,
     xmpValue: xmpValue,
     parseXmpCoord: parseXmpCoord,

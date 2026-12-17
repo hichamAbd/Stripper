@@ -11,8 +11,8 @@
 (function () {
   'use strict';
 
-  var VERSION = 2;
-  var NOTES = 'New Inspect mode: see where, when and with what a photo was taken, plus every hidden detail.';
+  var VERSION = 3;
+  var NOTES = 'Inspect now shows the pictures hidden inside a photo: the preview from before it was cropped or edited, motion-photo videos, depth and HDR maps.';
 
   var D = window.StripperDOM;
   var h = D.h;
@@ -153,5 +153,5 @@
 
   document.getElementById('copy-link').replaceWith(D.copyButton(function () { return location.href.split('#')[0]; }, 'Copy link'));
 
-  window.StripperShell = { VERSION: VERSION, checkForUpdates: checkForUpdates };
+  window.StripperShell = { VERSION: VERSION, checkForUpdates: checkForUpdates, openSheet: openSheet, closeSheet: closeSheet };
 })();
